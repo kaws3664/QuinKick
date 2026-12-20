@@ -18,6 +18,7 @@ import com.gallbladderz.openkick.core.network.api.VodChatApi
 import com.gallbladderz.openkick.core.player.PlayerManager
 import com.gallbladderz.openkick.features.profile.StreamerProfileRepository
 import com.gallbladderz.openkick.features.profile.VideoUiModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -126,10 +127,14 @@ class VodPlayerViewModel(
     }
 
     /** 播放位置推进时调用：保证已加载到 untilMs 之后的消息 */
+    private var chatLoadJob: Job? = null
+
     fun ensureChatLoaded(untilMs: Long) {
         if (chatFetchFailed || chatChannelId == 0L || loadedUntilMs < 0L) return
         if (untilMs + 60_000L <= loadedUntilMs) return
-        viewModelScope.launch {
+        // 位置每 500ms 轮询一次：有在途请求就不重复发起，避免同一时间窗并发重复拉取
+        if (chatLoadJob?.isActive == true) return
+        chatLoadJob = viewModelScope.launch {
             var startMs = loadedUntilMs
             try {
                 repeat(4) {
@@ -153,7 +158,9 @@ class VodPlayerViewModel(
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "chat page failed: ${e.message}")
-                chatFetchFailed = true
+                // 只有 4xx（未登录/无权限）才永久放弃；网络抖动保持可重试
+                val isHttp4xx = e is retrofit2.HttpException && e.code() in 400..499
+                if (isHttp4xx) chatFetchFailed = true
             }
         }
     }

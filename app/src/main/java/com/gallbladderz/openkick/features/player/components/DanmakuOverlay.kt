@@ -32,7 +32,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -40,8 +40,6 @@ import com.gallbladderz.openkick.core.datastore.ChatSettings
 import com.gallbladderz.openkick.core.domain.chat.ChatEmoteParser
 import com.gallbladderz.openkick.core.domain.chat.ChatMessage
 import com.gallbladderz.openkick.core.domain.chat.ChatToken
-import kotlin.math.roundToInt
-
 // 参考 PiliPlus/PiliNara 的 canvas_danmaku 引擎算法（Compose 移植）
 private const val TAG = "Danmaku"
 private const val MAX_SEEN = 5000        // userscript MAX_SEEN_MESSAGES
@@ -179,7 +177,9 @@ fun DanmakuOverlay(
             val item = DanmakuItem(p.id, p.text, p.raw, display, inline, p.count, lane, w, now)
             laneLast[lane] = item
             active.add(item)
-            Log.d(TAG, "spawn lane=$lane active=${active.size} queue=${pendingQueue.size} text=${p.text.take(12)}")
+            if (com.gallbladderz.openkick.BuildConfig.DEBUG) {
+                Log.d(TAG, "spawn lane=$lane active=${active.size} queue=${pendingQueue.size} text=${p.text.take(12)}")
+            }
         }
 
         /** 相同弹幕合并：优先并入等待队列中最近的相同文本，其次并入正在飞行的相同弹幕（PiliNara xN 风格） */
@@ -276,7 +276,9 @@ fun DanmakuOverlay(
         // 新消息 → 去重后入等待队列；首次非空列表视为历史，只标记不发射
         LaunchedEffect(chatMessages) {
             if (chatMessages.isEmpty()) return@LaunchedEffect
-            val isBacklog = !backlogConsumed
+            // 逐帧逐条 addFirst：订阅不会回放历史，「首个非空列表=进房历史」只在批量灌入时成立，
+            // 单条 emission 一律正常发射（否则每场直播第一条弹幕被吞）
+            val isBacklog = !backlogConsumed && chatMessages.size > 1
             backlogConsumed = true
             for (m in chatMessages.asReversed()) {
                 if (m.id in seenSet || m.isPending) continue
@@ -291,11 +293,12 @@ fun DanmakuOverlay(
                     pendingQueue.addLast(pending)
                 }
             }
-            Log.d(TAG, "chat update size=${chatMessages.size} backlog=$isBacklog queue=${pendingQueue.size} seen=${seenSet.size}")
+            if (com.gallbladderz.openkick.BuildConfig.DEBUG) {
+                Log.d(TAG, "chat update size=${chatMessages.size} backlog=$isBacklog queue=${pendingQueue.size} seen=${seenSet.size}")
+            }
         }
 
         active.forEach { d ->
-            val x = (screenW - (timelineMs - d.spawnedAt).toFloat() / travelMs * (screenW + d.widthPx)).roundToInt()
             Text(
                 text = d.display,
                 inlineContent = d.inline,
@@ -303,8 +306,12 @@ fun DanmakuOverlay(
                 style = textStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.offset {
-                    IntOffset(x, (laneHeight * d.lane + with(density) { 8.dp.toPx() }).roundToInt())
+                // 坐标在绘制阶段计算（读 timelineMs 状态）：每帧只触发重绘，
+                // 不再触发整个弹幕层的重组和文本重测（原实现在组合期算 x，每帧全量重组）
+                modifier = Modifier.graphicsLayer {
+                    val x = screenW - (timelineMs - d.spawnedAt).toFloat() / travelMs * (screenW + d.widthPx)
+                    translationX = x
+                    translationY = laneHeight * d.lane + with(density) { 8.dp.toPx() }
                 }
             )
         }

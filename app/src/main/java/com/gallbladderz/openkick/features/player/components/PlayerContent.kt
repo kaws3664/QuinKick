@@ -271,10 +271,17 @@ fun PlayerContent(
                         .fillMaxWidth(0.35f)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .pointerInput(Unit) {
-                            detectHorizontalDragGestures { change, dragAmount ->
-                                if (dragAmount > 50) {
+                            // dragAmount 是单帧增量（几 px），阈值要按累计距离算，否则关闭手势永远不触发
+                            var accum = 0f
+                            detectHorizontalDragGestures(
+                                onDragEnd = { accum = 0f },
+                                onDragCancel = { accum = 0f }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                accum += dragAmount
+                                if (accum > 96.dp.toPx()) {
                                     isLandscapeChatOpen = false
-                                    change.consume()
+                                    accum = 0f
                                 }
                             }
                         }

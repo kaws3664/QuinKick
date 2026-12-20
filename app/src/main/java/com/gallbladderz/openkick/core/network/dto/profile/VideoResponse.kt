@@ -28,8 +28,9 @@ data class VideoItemDto(
 
 @Serializable
 data class VideoThumbnailItemDto(
-    val src: String? = null,
-    val srcSet: String? = null
+    @SerialName("src") val src: String? = null,
+    // Kick 返回的是小写 srcset（与 BadgeImageDto 的写法一致）
+    @SerialName("srcset") val srcSet: String? = null
 )
 
 @Serializable

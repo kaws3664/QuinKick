@@ -15,12 +15,12 @@ data class RealtimeConnectionRequest(
 
 @Serializable
 data class RealtimeConnectionResponse(
-    @SerialName("data") val data: RealtimeTokenData,
-    @SerialName("message") val message: String
+    @SerialName("data") val data: RealtimeTokenData? = null,
+    @SerialName("message") val message: String? = null
 )
 
 @Serializable
 data class RealtimeTokenData(
-    @SerialName("token") val token: String
+    @SerialName("token") val token: String? = null
 )
 

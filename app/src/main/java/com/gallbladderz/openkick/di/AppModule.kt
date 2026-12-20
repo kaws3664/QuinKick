@@ -129,7 +129,7 @@ val appModule = module {
     }
 
     single<Retrofit> {
-        val json = Json { ignoreUnknownKeys = true }
+        val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
         val contentType = "application/json".toMediaType()
         Retrofit.Builder()
 
@@ -192,7 +192,18 @@ val appModule = module {
             .build().create(ChatEmotesApi::class.java)
     }
 
-    single<RealtimeApi> { get<Retrofit>().create(RealtimeApi::class.java) }
+    // realtime/auth/connection 需要登录态，用带 AuthInterceptor 的 client（原来复用匿名 client，已登录用户会 401）
+    single<RealtimeApi> {
+        Retrofit.Builder()
+            .baseUrl(KickApiConstants.KICK_BASE_URL + "/")
+            .client(get<okhttp3.OkHttpClient>(named("authClient")))
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true; coerceInputValues = true }
+                    .asConverterFactory("application/json".toMediaType())
+            )
+            .build()
+            .create(RealtimeApi::class.java)
+    }
 
     single<com.gallbladderz.openkick.core.data.repository.ClipRepository> {
         com.gallbladderz.openkick.core.data.repository.ClipRepository(

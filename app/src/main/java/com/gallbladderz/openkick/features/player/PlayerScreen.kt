@@ -162,9 +162,7 @@ fun PlayerScreen(
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
 
-    var isAtLiveEdge by remember { mutableStateOf(true) }
-    var baselineOffset by remember { mutableStateOf(-1L) }
-    var hasFallenBehind by remember { mutableStateOf(false) }
+    val liveEdge = remember { LiveEdgeTracker() }
 
     DisposableEffect(context) {
         val activity = context.findActivity()
@@ -269,22 +267,7 @@ fun PlayerScreen(
 
     LaunchedEffect(playWhenReady, playbackState, player) {
         while (player != null) {
-            val currentPlayer = player ?: break
-            if (currentPlayer.isCurrentMediaItemLive) {
-                val liveOffset = currentPlayer.currentLiveOffset
-                if (liveOffset != androidx.media3.common.C.TIME_UNSET) {
-                    if (baselineOffset == -1L || liveOffset < baselineOffset) {
-                        baselineOffset = liveOffset
-                    }
-                    if (playbackState == Player.STATE_READY && !playWhenReady) {
-                        hasFallenBehind = true
-                    }
-                    isAtLiveEdge =
-                        playWhenReady && !hasFallenBehind && (liveOffset <= baselineOffset + 4000L)
-                }
-            } else {
-                isAtLiveEdge = true
-            }
+            liveEdge.tick(player, playWhenReady, playbackState)
             delay(500)
         }
     }
@@ -342,9 +325,7 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(streamerName) {
-        baselineOffset = -1L
-        hasFallenBehind = false
-        isAtLiveEdge = true
+        liveEdge.reset()
         onLoadStreamInfo(streamerName)
         onLoadChannelLinks(streamerName)
     }
@@ -387,12 +368,10 @@ fun PlayerScreen(
                     onReload = onReloadStream,
                     playWhenReady = playWhenReady,
                     playbackState = playbackState,
-                    isAtLiveEdge = isAtLiveEdge,
+                    isAtLiveEdge = liveEdge.isAtLiveEdge,
                     onSeekToLiveEdge = {
                         onSeekToLiveEdge()
-                        baselineOffset = -1L
-                        hasFallenBehind = false
-                        isAtLiveEdge = true
+                        liveEdge.reset()
                         if (!playWhenReady) onPlayerManagerResume()
                     },
                     onPlayerManagerResume = onPlayerManagerResume,

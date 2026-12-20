@@ -12,13 +12,14 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class ClipDto(
-    val id: String,
-    val title: String,
-    @SerialName("clip_url") val clipUrl: String,
-    @SerialName("thumbnail_url") val thumbnailUrl: String,
-    val views: Int,
-    val duration: Int,
-    @SerialName("created_at") val createdAt: String,
+    // 全部给默认值：Kick 风控会返回 200 但 JSON 缺字段，严格解析会让整个 clip 列表挂掉
+    val id: String = "",
+    val title: String = "",
+    @SerialName("clip_url") val clipUrl: String = "",
+    @SerialName("thumbnail_url") val thumbnailUrl: String = "",
+    val views: Int = 0,
+    val duration: Int = 0,
+    @SerialName("created_at") val createdAt: String = "",
     val channel: ClipChannelDto? = null,
     val creator: ClipChannelDto? = null,
     val user: ClipUserDto? = null

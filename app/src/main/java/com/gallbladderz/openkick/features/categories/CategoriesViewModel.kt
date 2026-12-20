@@ -118,11 +118,15 @@ class CategoriesViewModel(
                         if (newCategories.isEmpty()) {
                             isLastPage = true
                         } else {
-                            val currentState = _uiState.value as CategoriesUiState.Success
-                            val merged =
-                                (currentState.categories + newCategories.sortedByDescending { it.viewers })
-                                    .distinctBy { it.id }
-                            _uiState.update { CategoriesUiState.Success(merged) }
+                            _uiState.update { state ->
+                                // 合并期间状态可能被刷新/出错改写，不能强转
+                                if (state is CategoriesUiState.Success) {
+                                    CategoriesUiState.Success(
+                                        (state.categories + newCategories.sortedByDescending { it.viewers })
+                                            .distinctBy { it.id }
+                                    )
+                                } else state
+                            }
                         }
                     }.onFailure {
                         currentPage--

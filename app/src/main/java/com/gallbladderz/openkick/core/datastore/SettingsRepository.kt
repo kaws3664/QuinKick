@@ -119,7 +119,10 @@ class SettingsRepository(private val context: Context) {
     }
 
     val appThemeFlow: Flow<AppTheme> = context.safeData().map { preferences ->
-        AppTheme.valueOf(preferences[APP_THEME] ?: AppTheme.DARK.name)
+        // 旧版本残留的主题名（枚举改名/删除）不能让应用启动崩溃
+        preferences[APP_THEME]?.let { name ->
+            AppTheme.entries.firstOrNull { it.name == name }
+        } ?: AppTheme.DARK
     }
 
     suspend fun setAppTheme(theme: AppTheme) {

@@ -44,8 +44,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -82,8 +80,8 @@ class ChatRepository(
     private val _chatSendState = MutableStateFlow<ChatSendState>(ChatSendState.Idle)
     val chatSendState = _chatSendState.asStateFlow()
 
-    private val _chatEmoteSets = MutableStateFlow<List<ChatEmoteSet>>(emptyList())
-    val chatEmoteSets = _chatEmoteSets.asStateFlow()
+    private val emoteLoader = ChatEmoteLoader(sessionManager, chatEmotesApi, coroutineScope)
+    val chatEmoteSets = emoteLoader.emoteSets
 
     private val internalDeque = java.util.ArrayDeque<ChatMessage>()
     private val lock = Any()
@@ -91,7 +89,6 @@ class ChatRepository(
     @Volatile
     private var webSocket: WebSocket? = null
     private var reconnectJob: Job? = null
-    private var emoteLoadJob: Job? = null
 
     @Volatile
     private var channelSubscriberBadges: Map<Int, String> = emptyMap()
@@ -101,6 +98,7 @@ class ChatRepository(
 
     @Volatile
     private var reconnectAttempt = 0
+    private var tokenJob: Job? = null
     private val maxReconnectAttempts = 10
 
     @Volatile
@@ -242,7 +240,7 @@ class ChatRepository(
                 }
 
                 val message = if (e is HttpException) {
-                    parseChatError(e.response()?.errorBody()?.use { it.string() })
+                    parseChatError(json, e.response()?.errorBody()?.use { it.string() })
                         ?: "HTTP ${e.code()}"
                 } else {
                     e.message
@@ -255,71 +253,13 @@ class ChatRepository(
         }
     }
 
-    private fun parseChatError(error: String?): String? = runCatching {
-        val body = json.parseToJsonElement(error.orEmpty()) as? JsonObject
-        val validationErrors = (body?.get("errors") as? JsonObject)
-            ?.values
-            ?.flatMap { fieldErrors ->
-                (fieldErrors as? JsonArray)?.mapNotNull {
-                    (it as? JsonPrimitive)?.content
-                }.orEmpty()
-            }
-            ?.joinToString("; ")
-            ?.takeIf { it.isNotBlank() }
-        validationErrors ?: (body?.get("message") as? JsonPrimitive)?.content
-    }.getOrNull()
-
-    fun loadEmotes(channelSlug: String) {
-        emoteLoadJob?.cancel()
-        if (sessionManager.tokens() == null || channelSlug.isBlank()) {
-            _chatEmoteSets.value = emptyList()
-            return
-        }
-
-        val requestedChannel = channelSlug.trim()
-        emoteLoadJob = coroutineScope.launch {
-            _chatEmoteSets.value = emptyList()
-            var firstError: Throwable? = null
-            suspend fun tryLoad(request: suspend () -> kotlinx.serialization.json.JsonElement): Boolean {
-                try {
-                    val sets = ChatEmotePayload.parse(request())
-                    if (sets.isNotEmpty()) {
-                        _chatEmoteSets.value = sets
-                        Log.d(
-                            TAG,
-                            "Loaded ${sets.sumOf { it.emotes.size }} emotes in ${sets.size} sets"
-                        )
-                        return true
-                    }
-                } catch (error: Throwable) {
-                    if (firstError == null) firstError = error
-                }
-                return false
-            }
-
-            if (!tryLoad { chatEmotesApi.getChannelEmotes(requestedChannel) }) {
-                tryLoad { chatEmotesApi.getChannelEmotesV2(requestedChannel) }
-            }
-            if (_chatEmoteSets.value.isEmpty()) {
-                firstError?.let {
-                    Log.w(
-                        TAG,
-                        "Could not load Kick emotes for $requestedChannel",
-                        it
-                    )
-                }
-            }
-        }
-    }
-
-    fun clearEmotes() {
-        emoteLoadJob?.cancel()
-        _chatEmoteSets.value = emptyList()
-    }
-
     fun setChannelSubscriberBadges(badges: Map<Int, String>) {
         channelSubscriberBadges = badges
     }
+
+    fun loadEmotes(channelSlug: String) = emoteLoader.load(channelSlug)
+
+    fun clearEmotes() = emoteLoader.clear()
 
     fun setChatMode(mode: ChatMode) {
         chatMode = mode
@@ -342,12 +282,13 @@ class ChatRepository(
         currentChatroomId = chatroomId
         isManuallyDisconnected = false
         reconnectJob?.cancel()
+        tokenJob?.cancel()
 
         val oldSocket = webSocket
         webSocket = null
         oldSocket?.cancel()
 
-        coroutineScope.launch {
+        tokenJob = coroutineScope.launch {
             try {
 
                 val connectionClientId =
@@ -357,7 +298,11 @@ class ChatRepository(
                 val response = realtimeApi.getConnectionToken(
                     RealtimeConnectionRequest(clientId = connectionClientId)
                 )
-                centrifugoToken = response.data.token
+                val token = response.data?.token
+                if (token.isNullOrBlank()) throw IllegalStateException("empty centrifugo token")
+                // 在途期间用户可能已切到别的频道：过期结果直接丢弃
+                if (currentChatroomId != chatroomId) return@launch
+                centrifugoToken = token
                 Log.d(TAG, "Received token: ${centrifugoToken?.take(20)}...")
 
                 startWebSocketConnection(chatroomId)
@@ -375,6 +320,12 @@ class ChatRepository(
     }
 
     private fun startWebSocketConnection(chatroomId: String) {
+        // 防止过期协程把 socket 开到旧房间；且赋值前先关掉残留旧连接（否则泄漏）
+        if (currentChatroomId != chatroomId) return
+        val staleSocket = webSocket
+        webSocket = null
+        staleSocket?.cancel()
+
         val traceId = UUID.randomUUID().toString().replace("-", "")
         val authToken = sessionManager.tokens()?.accessToken ?: "null"
 
@@ -424,7 +375,7 @@ class ChatRepository(
                 try {
                     Log.d(TAG, "Received frame: ${rawText.take(200)}")
 
-                    val frame = parseCentrifugoFrame(rawText) ?: return
+                    val frame = CentrifugoFrameParser.parse(rawText) ?: return
 
                     frame.error?.let { error ->
                         Log.e(TAG, "Centrifugo error ${error.code}: ${error.message}")
@@ -465,23 +416,6 @@ class ChatRepository(
                     )
                 }
             }
-
-            private fun describeCentrifugoError(code: Int?, fallback: String?): UiText =
-                when (code) {
-                    CentrifugoErrors.INTERNAL_SERVER_ERROR -> UiText.StringResource(R.string.chat_server_error)
-                    CentrifugoErrors.UNAUTHORIZED -> UiText.StringResource(R.string.chat_token_expired)
-                    CentrifugoErrors.UNKNOWN_CHANNEL -> UiText.StringResource(R.string.chat_channel_not_found)
-                    CentrifugoErrors.PERMISSION_DENIED -> UiText.StringResource(R.string.chat_permission_denied)
-                    CentrifugoErrors.METHOD_NOT_FOUND -> UiText.StringResource(R.string.chat_method_not_supported)
-                    CentrifugoErrors.ALREADY_SUBSCRIBED -> UiText.StringResource(R.string.chat_already_subscribed)
-                    CentrifugoErrors.LIMIT_EXCEEDED -> UiText.StringResource(R.string.chat_connection_limit)
-                    CentrifugoErrors.BAD_REQUEST -> UiText.StringResource(R.string.chat_bad_request)
-                    CentrifugoErrors.NOT_AVAILABLE -> UiText.StringResource(R.string.chat_unavailable)
-                    else -> UiText.DynamicString(fallback?.takeIf { it.isNotBlank() } ?: "")
-                }
-
-            private fun parseCentrifugoFrame(rawText: String): CentrifugoFrameDto? =
-                CentrifugoFrameParser.parse(rawText)
 
             private fun handleCentrifugoError(error: CentrifugoErrorDto) {
                 when (error.code) {
@@ -540,61 +474,6 @@ class ChatRepository(
         })
     }
 
-    private fun buildConnectFrame(token: String): ByteString {
-        val tokenBytes = token.encodeToByteArray()
-
-        val connectReqBuffer = Buffer()
-        connectReqBuffer.writeByte(0x0A)
-        writeVarint(connectReqBuffer, tokenBytes.size)
-        connectReqBuffer.write(tokenBytes)
-        val connectReqBytes = connectReqBuffer.readByteArray()
-
-        val cmdBuffer = Buffer()
-        cmdBuffer.writeByte(0x08)
-        cmdBuffer.writeByte(0x01)
-        cmdBuffer.writeByte(0x22)
-        writeVarint(cmdBuffer, connectReqBytes.size)
-        cmdBuffer.write(connectReqBytes)
-        val cmdBytes = cmdBuffer.readByteArray()
-
-        val frameBuffer = Buffer()
-        writeVarint(frameBuffer, cmdBytes.size)
-        frameBuffer.write(cmdBytes)
-        return frameBuffer.readByteString()
-    }
-
-    private fun buildSubscribeFrame(channel: String): ByteString {
-        val channelBytes = channel.encodeToByteArray()
-
-        val subReqBuffer = Buffer()
-        subReqBuffer.writeByte(0x0A)
-        writeVarint(subReqBuffer, channelBytes.size)
-        subReqBuffer.write(channelBytes)
-        val subReqBytes = subReqBuffer.readByteArray()
-
-        val cmdBuffer = Buffer()
-        cmdBuffer.writeByte(0x08)
-        cmdBuffer.writeByte(0x02)
-        cmdBuffer.writeByte(0x2A)
-        writeVarint(cmdBuffer, subReqBytes.size)
-        cmdBuffer.write(subReqBytes)
-        val cmdBytes = cmdBuffer.readByteArray()
-
-        val frameBuffer = Buffer()
-        writeVarint(frameBuffer, cmdBytes.size)
-        frameBuffer.write(cmdBytes)
-        return frameBuffer.readByteString()
-    }
-
-    private fun writeVarint(buffer: Buffer, value: Int) {
-        var v = value
-        while ((v and 0x7F.inv()) != 0) {
-            buffer.writeByte((v and 0x7F) or 0x80)
-            v = v ushr 7
-        }
-        buffer.writeByte(v and 0x7F)
-    }
-
     private fun scheduleReconnect() {
         if (isManuallyDisconnected) return
 
@@ -628,7 +507,7 @@ class ChatRepository(
         channelSubscriberBadges = emptyMap()
         chatMode = ChatMode()
         reconnectJob?.cancel()
-        emoteLoadJob?.cancel()
+        emoteLoader.clear()
         val socketToClose = webSocket
         webSocket = null
         socketToClose?.close(1000, "Normal closure")
@@ -637,6 +516,6 @@ class ChatRepository(
             internalDeque.clear()
             _chatMessages.update { emptyList() }
         }
-        clearEmotes()
+        emoteLoader.clear()
     }
 }
