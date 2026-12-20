@@ -170,16 +170,6 @@ class SessionManager(context: Context) {
     }
 
     @Synchronized
-    fun savePendingPkce(request: PkceRequest) {
-        check(
-            preferences.edit()
-                .putString(PENDING_VERIFIER, request.verifier)
-                .putString(PENDING_STATE, request.state)
-                .commit()
-        ) { "Could not persist OAuth request" }
-    }
-
-    @Synchronized
     fun consumePendingPkce(state: String): String? {
         val storedState = preferences.getString(PENDING_STATE, null)
         val verifier = preferences.getString(PENDING_VERIFIER, null)

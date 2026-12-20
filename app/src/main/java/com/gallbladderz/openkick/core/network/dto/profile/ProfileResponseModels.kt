@@ -50,11 +50,6 @@ data class ChannelV1Thumbnail(
 }
 
 @Serializable
-data class VideoThumbnailDto(
-    val src: String? = null
-)
-
-@Serializable
 data class VideoInnerDto(
     val uuid: String? = null
 )

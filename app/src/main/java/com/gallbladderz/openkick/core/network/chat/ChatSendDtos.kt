@@ -37,13 +37,6 @@ data class SendChatOriginalMessage(
 )
 
 @Serializable
-data class SendChatMessageResponse(
-    @SerialName("data") val data: SendChatMessageData? = null,
-    @SerialName("message") val message: String? = null,
-    @SerialName("status") val status: SendChatStatus? = null
-)
-
-@Serializable
 data class SendChatMessageData(
     @SerialName("id") val id: String? = null,
     @SerialName("chatroom_id") val chatroomId: Long? = null,
