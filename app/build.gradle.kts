@@ -19,12 +19,11 @@ android {
         applicationId = "com.gallbladderz.openkick"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.4.5"
+        versionCode = 10
+        versionName = "1.4.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "BFF_BASE_URL", "\"${providers.gradleProperty("bffBaseUrl").getOrElse("https://kick.com/")}\"")
         buildConfigField("String", "KICK_CLIENT_ID", "\"${providers.gradleProperty("kickClientId").getOrElse("")}\"")
-        buildConfigField("String", "KICK_REDIRECT_URI", "\"openkick://oauth/callback\"")
     }
     splits {
         abi {

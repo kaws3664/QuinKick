@@ -11,7 +11,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.webkit.CookieManager
@@ -41,29 +40,6 @@ class OAuthManager(
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
-    }
-
-    suspend fun handleCallback(uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
-        if (uri.toString().substringBefore('?') != BuildConfig.KICK_REDIRECT_URI) {
-            return@withContext Result.failure(IllegalArgumentException("Unexpected OAuth redirect"))
-        }
-        val state = uri.getQueryParameter("state")
-            ?: return@withContext Result.failure(IllegalArgumentException("Missing OAuth state"))
-        val verifier = sessionManager.consumePendingPkce(state)
-            ?: return@withContext Result.failure(IllegalArgumentException("Invalid OAuth state"))
-        val error = uri.getQueryParameter("error")
-        if (error != null) return@withContext Result.failure(IllegalStateException(error))
-        val code = uri.getQueryParameter("code")
-            ?: return@withContext Result.failure(IllegalArgumentException("Missing authorization code"))
-        runCatching {
-            val response = api.exchangeCode(
-                code = code,
-                clientId = BuildConfig.KICK_CLIENT_ID,
-                redirectUri = BuildConfig.KICK_REDIRECT_URI,
-                codeVerifier = verifier
-            )
-            sessionManager.saveTokens(response.toTokens(null), newSession = true)
-        }
     }
 
     suspend fun refresh(): Result<Unit> = withContext(Dispatchers.IO) {

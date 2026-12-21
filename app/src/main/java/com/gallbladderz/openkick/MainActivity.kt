@@ -88,7 +88,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleAuthIntent(intent)
         handlePipAudioIntent(intent)
         lifecycleScope.launch {
             runCatching { followingRepository.seedDefaultFollows() }
@@ -127,7 +126,6 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleAuthIntent(intent)
         handlePipAudioIntent(intent)
     }
 
@@ -136,21 +134,6 @@ class MainActivity : AppCompatActivity() {
         playerManager.setAudioOnly()
         intent.action = null
         moveTaskToBack(true)
-    }
-
-    private fun handleAuthIntent(intent: Intent?) {
-        val callback = intent?.data ?: return
-        if (callback.toString().substringBefore('?') != BuildConfig.KICK_REDIRECT_URI) return
-        intent.data = null
-        lifecycleScope.launch {
-            val result = oauthManager.handleCallback(callback)
-            if (result.isSuccess) {
-                syncAuthenticatedFollowing()
-            } else {
-                authError.value =
-                    result.exceptionOrNull()?.message ?: getString(R.string.auth_error)
-            }
-        }
     }
 
     private suspend fun syncAuthenticatedFollowing() {

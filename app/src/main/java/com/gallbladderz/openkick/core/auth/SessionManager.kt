@@ -169,15 +169,6 @@ class SessionManager(context: Context) {
         _mode.value = AppMode.AUTONOMOUS
     }
 
-    @Synchronized
-    fun consumePendingPkce(state: String): String? {
-        val storedState = preferences.getString(PENDING_STATE, null)
-        val verifier = preferences.getString(PENDING_VERIFIER, null)
-        if (storedState.isNullOrBlank() || verifier.isNullOrBlank() || storedState != state) return null
-        preferences.edit().remove(PENDING_STATE).remove(PENDING_VERIFIER).apply()
-        return verifier
-    }
-
     private fun readMode(): AppMode {
         val stored = preferences.getString(MODE, null)
         val parsed = AppMode.entries.firstOrNull { it.name == stored } ?: AppMode.UNDECIDED
@@ -197,8 +188,6 @@ class SessionManager(context: Context) {
         private const val ACCOUNT_USERNAME = "account_username"
         private const val ACCOUNT_AVATAR = "account_avatar"
         private const val ACCOUNT_SLUG = "account_slug"
-        private const val PENDING_VERIFIER = "pending_pkce_verifier"
-        private const val PENDING_STATE = "pending_oauth_state"
         private const val TAG = "SessionManager"
     }
 }

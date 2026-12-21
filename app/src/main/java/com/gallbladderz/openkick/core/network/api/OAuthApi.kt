@@ -13,16 +13,6 @@ import retrofit2.http.POST
 interface OAuthApi {
     @FormUrlEncoded
     @POST("oauth/token")
-    suspend fun exchangeCode(
-        @Field("grant_type") grantType: String = "authorization_code",
-        @Field("code") code: String,
-        @Field("client_id") clientId: String,
-        @Field("redirect_uri") redirectUri: String,
-        @Field("code_verifier") codeVerifier: String
-    ): OAuthTokenResponse
-
-    @FormUrlEncoded
-    @POST("oauth/token")
     suspend fun refreshToken(
         @Field("grant_type") grantType: String = "refresh_token",
         @Field("refresh_token") refreshToken: String,
